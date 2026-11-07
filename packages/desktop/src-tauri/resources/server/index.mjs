@@ -35575,6 +35575,7 @@ var CreateWorkspaceInputSchema = external_exports.object({
 });
 var ReasoningEffortSchema = external_exports.enum(["low", "medium", "high", "xhigh", "max"]);
 var AgentModelSchema = external_exports.string().trim().regex(/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,79}$/, "Model ids use letters, digits and . _ : / - (up to 80 characters), e.g. opus");
+var AGENT_CLI_IDS = ["claude-cli", "agy-cli", "codex-cli"];
 var AgentProfileInputSchema = external_exports.object({
   model: AgentModelSchema.nullable().optional(),
   effort: ReasoningEffortSchema.nullable().optional()
@@ -35625,7 +35626,10 @@ var CreateRequirementInputSchema = external_exports.object({
   sprint_id: external_exports.string().nullable().optional(),
   attachments: external_exports.array(AttachmentItemSchema).optional().default([]),
   api_hints: external_exports.string().optional(),
-  notes: external_exports.string().optional()
+  notes: external_exports.string().optional(),
+  agent_cli: external_exports.enum(AGENT_CLI_IDS).nullable().optional(),
+  agent_model: AgentModelSchema.nullable().optional(),
+  agent_effort: ReasoningEffortSchema.nullable().optional()
 });
 var UpdateRequirementProjectsInputSchema = external_exports.object({
   affected_projects: external_exports.array(external_exports.string().min(1)).min(1)
@@ -35647,7 +35651,10 @@ var UpdateRequirementInputSchema = external_exports.object({
   attachments: external_exports.array(AttachmentItemSchema).optional(),
   api_hints: external_exports.string().optional(),
   notes: external_exports.string().optional(),
-  body_md: external_exports.string().optional()
+  body_md: external_exports.string().optional(),
+  agent_cli: external_exports.enum(AGENT_CLI_IDS).nullable().optional(),
+  agent_model: AgentModelSchema.nullable().optional(),
+  agent_effort: ReasoningEffortSchema.nullable().optional()
 });
 var SprintStatusSchema = external_exports.enum(["planned", "active", "completed"]);
 var SprintSchema = external_exports.object({
@@ -35889,7 +35896,6 @@ var AiChatToolsUpdateInputSchema = external_exports.object({
   servers: external_exports.array(AiChatMcpServerUpdateSchema).default([]),
   skills: external_exports.array(AiChatSkillSchema).default([])
 }).superRefine(uniqueNames);
-var AGENT_CLI_IDS = ["claude-cli", "agy-cli", "codex-cli"];
 var isAbsolutePath = (value) => value.startsWith("/") || /^[A-Za-z]:[\\/]/.test(value);
 var LocalEngineSettingsSchema = external_exports.object({
   enabled: external_exports.boolean().default(true),
@@ -36311,7 +36317,7 @@ function formatRequirementTitle(rawTitle, contextText) {
 }
 
 // packages/shared/dist/version.js
-var APP_VERSION = "0.3.3";
+var APP_VERSION = "0.3.7";
 
 // packages/shared/dist/requirementMarkdown.js
 function parseRequirementMarkdown(bodyMd) {
@@ -37457,8 +37463,8 @@ ${input.attachments.map(
       const filePath2 = path3.join(reqDir, `${id2}.md`);
       const bodyMd2 = this.renderMarkdown(id2, scoped, status, revision);
       this.db.prepare(`
-        INSERT INTO requirements (id, workspace_id, session_id, seq, title, status, priority, body_md, file_path, revision, attachments, merge_policy, target_branch, sprint_id, created_at, updated_at)
-        VALUES (@id, @workspace_id, @session_id, @seq, @title, @status, @priority, @body_md, @file_path, @revision, @attachments, @merge_policy, @target_branch, @sprint_id, @created_at, @updated_at)
+        INSERT INTO requirements (id, workspace_id, session_id, seq, title, status, priority, body_md, file_path, revision, attachments, merge_policy, target_branch, sprint_id, created_at, updated_at, agent_cli, agent_model, agent_effort)
+        VALUES (@id, @workspace_id, @session_id, @seq, @title, @status, @priority, @body_md, @file_path, @revision, @attachments, @merge_policy, @target_branch, @sprint_id, @created_at, @updated_at, @agent_cli, @agent_model, @agent_effort)
       `).run({
         id: id2,
         workspace_id: input.workspace_id || "default",
@@ -37475,7 +37481,10 @@ ${input.attachments.map(
         target_branch: targetBranch,
         sprint_id: input.sprint_id || null,
         created_at: now,
-        updated_at: now
+        updated_at: now,
+        agent_cli: input.agent_cli ?? null,
+        agent_model: input.agent_model ?? null,
+        agent_effort: input.agent_effort ?? null
       });
       const insertProj = this.db.prepare(`
         INSERT INTO requirement_projects (req_id, project) VALUES (?, ?)
@@ -37545,7 +37554,11 @@ ${input.attachments.map(
         affected_projects: projRows.map((p) => p.project),
         attachments: this.parseAttachments(row.attachments),
         merge_policy: row.merge_policy || null,
-        sprint_id: row.sprint_id || null
+        sprint_id: row.sprint_id || null,
+        agent_model: row.agent_model ?? null,
+        agent_effort: row.agent_effort ?? null,
+        agent_cli: row.agent_cli ?? null,
+        target_branch: row.target_branch ?? null
       };
     });
   }
@@ -37581,6 +37594,15 @@ ${input.attachments.map(
           this.assertTargetBranch(targetBranch, projs, "");
         }
         this.db.prepare("UPDATE requirements SET target_branch = ?, updated_at = datetime('now') WHERE id = ?").run(targetBranch, id);
+      }
+      if (input.agent_cli !== void 0) {
+        this.db.prepare("UPDATE requirements SET agent_cli = ?, updated_at = datetime('now') WHERE id = ?").run(input.agent_cli ?? null, id);
+      }
+      if (input.agent_model !== void 0) {
+        this.db.prepare("UPDATE requirements SET agent_model = ?, updated_at = datetime('now') WHERE id = ?").run(input.agent_model ? input.agent_model.trim() : null, id);
+      }
+      if (input.agent_effort !== void 0) {
+        this.db.prepare("UPDATE requirements SET agent_effort = ?, updated_at = datetime('now') WHERE id = ?").run(input.agent_effort ?? null, id);
       }
       if (input.attachments !== void 0) {
         this.db.prepare("UPDATE requirements SET attachments = ?, updated_at = datetime('now') WHERE id = ?").run(JSON.stringify(input.attachments), id);

@@ -103,8 +103,8 @@ ${input.notes ? `## Specification & Architectural Details\n${input.notes}\n` : '
       const bodyMd = this.renderMarkdown(id, scoped, status, revision);
 
       this.db.prepare(`
-        INSERT INTO requirements (id, workspace_id, session_id, seq, title, status, priority, body_md, file_path, revision, attachments, merge_policy, target_branch, sprint_id, created_at, updated_at)
-        VALUES (@id, @workspace_id, @session_id, @seq, @title, @status, @priority, @body_md, @file_path, @revision, @attachments, @merge_policy, @target_branch, @sprint_id, @created_at, @updated_at)
+        INSERT INTO requirements (id, workspace_id, session_id, seq, title, status, priority, body_md, file_path, revision, attachments, merge_policy, target_branch, sprint_id, created_at, updated_at, agent_cli, agent_model, agent_effort)
+        VALUES (@id, @workspace_id, @session_id, @seq, @title, @status, @priority, @body_md, @file_path, @revision, @attachments, @merge_policy, @target_branch, @sprint_id, @created_at, @updated_at, @agent_cli, @agent_model, @agent_effort)
       `).run({
         id,
         workspace_id: input.workspace_id || 'default',
@@ -122,6 +122,9 @@ ${input.notes ? `## Specification & Architectural Details\n${input.notes}\n` : '
         sprint_id: input.sprint_id || null,
         created_at: now,
         updated_at: now,
+        agent_cli: input.agent_cli ?? null,
+        agent_model: input.agent_model ?? null,
+        agent_effort: input.agent_effort ?? null,
       });
 
       const insertProj = this.db.prepare(`
@@ -209,6 +212,10 @@ ${input.notes ? `## Specification & Architectural Details\n${input.notes}\n` : '
         attachments: this.parseAttachments(row.attachments),
         merge_policy: row.merge_policy || null,
         sprint_id: row.sprint_id || null,
+        agent_model: row.agent_model ?? null,
+        agent_effort: row.agent_effort ?? null,
+        agent_cli: row.agent_cli ?? null,
+        target_branch: row.target_branch ?? null,
       };
     });
   }
@@ -259,6 +266,21 @@ ${input.notes ? `## Specification & Architectural Details\n${input.notes}\n` : '
         this.db
           .prepare("UPDATE requirements SET target_branch = ?, updated_at = datetime('now') WHERE id = ?")
           .run(targetBranch, id);
+      }
+      if (input.agent_cli !== undefined) {
+        this.db
+          .prepare("UPDATE requirements SET agent_cli = ?, updated_at = datetime('now') WHERE id = ?")
+          .run(input.agent_cli ?? null, id);
+      }
+      if (input.agent_model !== undefined) {
+        this.db
+          .prepare("UPDATE requirements SET agent_model = ?, updated_at = datetime('now') WHERE id = ?")
+          .run(input.agent_model ? input.agent_model.trim() : null, id);
+      }
+      if (input.agent_effort !== undefined) {
+        this.db
+          .prepare("UPDATE requirements SET agent_effort = ?, updated_at = datetime('now') WHERE id = ?")
+          .run(input.agent_effort ?? null, id);
       }
       if (input.attachments !== undefined) {
         this.db

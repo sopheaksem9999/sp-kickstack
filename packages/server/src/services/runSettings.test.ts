@@ -45,6 +45,25 @@ describe('requirement run settings: storage', () => {
     expect(() => CreateRequirementInputSchema.parse({ title: 'T', goal: 'g', affected_projects: ['backend'], target_branch: 'bad..name' })).toThrow();
   });
 
+  it('stores agent_cli, agent_model, and agent_effort at creation', () => {
+    const req = requirements.createRequirement({
+      title: 'Rides', goal: 'g', acceptance_criteria: ['a'], affected_projects: ['backend'], priority: 'normal',
+      agent_cli: 'agy-cli', agent_model: 'gemini-3.8-flash', agent_effort: 'high',
+    });
+    expect(req).toMatchObject({ agent_cli: 'agy-cli', agent_model: 'gemini-3.8-flash', agent_effort: 'high' });
+    expect(requirements.getRequirement(req.id)).toMatchObject({ agent_cli: 'agy-cli', agent_model: 'gemini-3.8-flash', agent_effort: 'high' });
+  });
+
+  it('updates agent_cli, agent_model, and agent_effort via updateRequirement', () => {
+    const req = create();
+    expect(req.agent_cli).toBeNull();
+    const updated = requirements.updateRequirement(req.id, {
+      agent_cli: 'claude-cli', agent_model: 'sonnet', agent_effort: 'max',
+    });
+    expect(updated).toMatchObject({ agent_cli: 'claude-cli', agent_model: 'sonnet', agent_effort: 'max' });
+    expect(requirements.getRequirement(req.id)).toMatchObject({ agent_cli: 'claude-cli', agent_model: 'sonnet', agent_effort: 'max' });
+  });
+
   it('remembers the preferred CLI of a local run', () => {
     const run = new RunStore(db).create({ bridgeTaskId: 1, project: 'backend', title: 'T', bodyMd: 'B', preferredCli: 'agy-cli' });
     expect(run.preferred_cli).toBe('agy-cli');

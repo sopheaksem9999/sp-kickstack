@@ -130,6 +130,9 @@ export const AgentModelSchema = z
   .trim()
   .regex(/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,79}$/, 'Model ids use letters, digits and . _ : / - (up to 80 characters), e.g. opus');
 
+/** AI CLIs that can edit code and run commands; the Local AI CLI engine runs one of them. */
+export const AGENT_CLI_IDS = ['claude-cli', 'agy-cli', 'codex-cli'] as const;
+
 /** Agent model/effort for a workspace, requirement or task: undefined keeps the current value, null clears it. */
 export const AgentProfileInputSchema = z.object({
   model: AgentModelSchema.nullable().optional(),
@@ -185,6 +188,9 @@ export const CreateRequirementInputSchema = z.object({
   attachments: z.array(AttachmentItemSchema).optional().default([]),
   api_hints: z.string().optional(),
   notes: z.string().optional(),
+  agent_cli: z.enum(AGENT_CLI_IDS).nullable().optional(),
+  agent_model: AgentModelSchema.nullable().optional(),
+  agent_effort: ReasoningEffortSchema.nullable().optional(),
 });
 
 export const UpdateRequirementProjectsInputSchema = z.object({
@@ -210,6 +216,9 @@ export const UpdateRequirementInputSchema = z.object({
   api_hints: z.string().optional(),
   notes: z.string().optional(),
   body_md: z.string().optional(),
+  agent_cli: z.enum(AGENT_CLI_IDS).nullable().optional(),
+  agent_model: AgentModelSchema.nullable().optional(),
+  agent_effort: ReasoningEffortSchema.nullable().optional(),
 });
 
 export type UpdateRequirementInput = z.input<typeof UpdateRequirementInputSchema>;
@@ -545,9 +554,6 @@ export const AiChatToolsUpdateInputSchema = z
   .superRefine(uniqueNames);
 
 export type AiChatToolsUpdateInput = z.input<typeof AiChatToolsUpdateInputSchema>;
-
-/** AI CLIs that can edit code and run commands; the Local AI CLI engine runs one of them. */
-export const AGENT_CLI_IDS = ['claude-cli', 'agy-cli', 'codex-cli'] as const;
 
 const isAbsolutePath = (value: string) => value.startsWith('/') || /^[A-Za-z]:[\\/]/.test(value);
 

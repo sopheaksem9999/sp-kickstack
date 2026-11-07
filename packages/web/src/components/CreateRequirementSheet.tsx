@@ -94,6 +94,7 @@ import {
   Project,
   ReasoningEffort,
   parseRequirementMarkdown,
+  AgentCliId,
 } from '@sp-kickstack/shared';
 import { MarkdownMessage } from './MarkdownMessage.js';
 
@@ -218,6 +219,36 @@ export function CreateRequirementSheet() {
   const { data: settingsData } = useQuery({ queryKey: ['settings'], queryFn: fetchSettings, enabled: isOpen });
   const defaultTargetBranch = settingsData?.branch_merge.default_target_branch ?? '';
 
+  const [criteria, setCriteria] = useState<string[]>(['']);
+  const [attachments, setAttachments] = useState<AttachmentItem[]>([]);
+  const [activeGoalTab, setActiveGoalTab] = useState<'write' | 'preview'>('write');
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [aiPrompt, setAiPrompt] = useState('');
+  const [isAiDrafting, setIsAiDrafting] = useState(false);
+  const [showAiBar, setShowAiBar] = useState(false);
+  const [selectedAiProvider, setSelectedAiProvider] = useState<string>('auto');
+  const [selectedAiModel, setSelectedAiModel] = useState<string>('default');
+  const [selectedEffort, setSelectedEffort] = useState<ReasoningEffort>('medium');
+  const [isEngineOpen, setIsEngineOpen] = useState(false);
+  const [showCancelConfirm, setShowCancelConfirm] = useState(false);
+  const [projectsPopoverOpen, setProjectsPopoverOpen] = useState(false);
+
+  // Helper to determine model for provider based on Settings > AI CLI
+  const getModelForProvider = (provider: string): string => {
+    if (provider === 'claude-cli') return settingsData?.ai_cli?.claude?.model || 'sonnet';
+    if (provider === 'agy-cli') return settingsData?.ai_cli?.agy?.model || 'gemini-3.8-flash';
+    if (provider === 'codex-cli') return settingsData?.ai_cli?.codex?.model || 'default';
+    if (provider === 'ollama') return settingsData?.ai_cli?.ollama?.model || 'default';
+    return 'default';
+  };
+
+  const getEffortForProvider = (provider: string): ReasoningEffort => {
+    if (provider === 'claude-cli') return settingsData?.ai_cli?.claude?.effort || 'medium';
+    if (provider === 'agy-cli') return settingsData?.ai_cli?.agy?.effort || 'medium';
+    if (provider === 'codex-cli') return settingsData?.ai_cli?.codex?.effort || 'medium';
+    return 'medium';
+  };
+
   const lastInitializedIdRef = useRef<string | null>(null);
   const wasOpenRef = useRef<boolean>(false);
 
@@ -246,6 +277,18 @@ export function CreateRequirementSheet() {
       setTargetBranch(editingRequirement.target_branch || '');
       setAttachments(editingRequirement.attachments || []);
 
+      // Seed engine configuration from the requirement being edited
+      if (editingRequirement.agent_cli) {
+        setSelectedAiProvider(editingRequirement.agent_cli);
+        setSelectedAiModel(editingRequirement.agent_model || getModelForProvider(editingRequirement.agent_cli));
+        setSelectedEffort(editingRequirement.agent_effort || getEffortForProvider(editingRequirement.agent_cli));
+      } else {
+        const defaultProvider = settingsData?.ai_cli?.defaultProvider || 'auto';
+        setSelectedAiProvider('auto');
+        setSelectedAiModel(editingRequirement.agent_model || getModelForProvider(defaultProvider));
+        setSelectedEffort(editingRequirement.agent_effort || getEffortForProvider(defaultProvider));
+      }
+
       const parsed = parseRequirementMarkdown(editingRequirement.body_md || '');
       setGoal(parsed.goal || '');
       setUserStory(parsed.userStory || '');
@@ -264,23 +307,16 @@ export function CreateRequirementSheet() {
       setTargetBranch(defaultTargetBranch);
       setCriteria(['']);
       setAttachments([]);
+
+      const defaultProvider = settingsData?.ai_cli?.defaultProvider || 'auto';
+      setSelectedAiProvider(defaultProvider);
+      setSelectedAiModel(getModelForProvider(defaultProvider));
+      setSelectedEffort(getEffortForProvider(defaultProvider));
+
       setActiveGoalTab('write');
       setActiveMode('form');
     }
-  }, [isOpen, editingRequirement]);
-  const [criteria, setCriteria] = useState<string[]>(['']);
-  const [attachments, setAttachments] = useState<AttachmentItem[]>([]);
-  const [activeGoalTab, setActiveGoalTab] = useState<'write' | 'preview'>('write');
-  const [isSubmitting, setIsSubmitting] = useState(false);
-  const [aiPrompt, setAiPrompt] = useState('');
-  const [isAiDrafting, setIsAiDrafting] = useState(false);
-  const [showAiBar, setShowAiBar] = useState(false);
-  const [selectedAiProvider, setSelectedAiProvider] = useState<string>('auto');
-  const [selectedAiModel, setSelectedAiModel] = useState<string>('default');
-  const [selectedEffort, setSelectedEffort] = useState<ReasoningEffort>('medium');
-  const [isEngineOpen, setIsEngineOpen] = useState(false);
-  const [showCancelConfirm, setShowCancelConfirm] = useState(false);
-  const [projectsPopoverOpen, setProjectsPopoverOpen] = useState(false);
+  }, [isOpen, editingRequirement, defaultTargetBranch, settingsData]);
 
   const { data: aiProviders } = useQuery({
     queryKey: ['ai-providers'],
@@ -301,31 +337,15 @@ export function CreateRequirementSheet() {
   const [hashSlashQuery, setHashSlashQuery] = useState('');
   const [hashSlashSelectedIndex, setHashSlashSelectedIndex] = useState(0);
 
-  // Helper to determine model for provider based on Settings > AI CLI
-  const getModelForProvider = (provider: string): string => {
-    if (provider === 'claude-cli') return settingsData?.ai_cli?.claude?.model || 'sonnet';
-    if (provider === 'agy-cli') return settingsData?.ai_cli?.agy?.model || 'gemini-3.8-flash';
-    if (provider === 'codex-cli') return settingsData?.ai_cli?.codex?.model || 'default';
-    if (provider === 'ollama') return settingsData?.ai_cli?.ollama?.model || 'default';
-    return 'default';
-  };
-
-  const getEffortForProvider = (provider: string): ReasoningEffort => {
-    if (provider === 'claude-cli') return settingsData?.ai_cli?.claude?.effort || 'medium';
-    if (provider === 'agy-cli') return settingsData?.ai_cli?.agy?.effort || 'medium';
-    if (provider === 'codex-cli') return settingsData?.ai_cli?.codex?.effort || 'medium';
-    return 'medium';
-  };
-
-  // Auto-sync default engine, model, and effort from settings on sheet open
+  // Auto-sync default engine, model, and effort from settings on sheet open (new requirements only)
   useEffect(() => {
-    if (isOpen && settingsData?.ai_cli) {
+    if (isOpen && !editingRequirement && settingsData?.ai_cli) {
       const defaultProvider = settingsData.ai_cli.defaultProvider || 'auto';
       setSelectedAiProvider(defaultProvider);
       setSelectedAiModel(getModelForProvider(defaultProvider));
       setSelectedEffort(getEffortForProvider(defaultProvider));
     }
-  }, [isOpen, settingsData]);
+  }, [isOpen, editingRequirement, settingsData]);
 
   const handleAiProviderChange = (newProvider: string) => {
     setSelectedAiProvider(newProvider);
@@ -375,8 +395,16 @@ export function CreateRequirementSheet() {
       });
     }
 
+    if (selectedAiModel && selectedAiModel !== 'default' && !list.some((m) => m.id === selectedAiModel)) {
+      list.push({
+        id: selectedAiModel,
+        name: selectedAiModel,
+        desc: 'Model override',
+      });
+    }
+
     return list;
-  }, [selectedAiProvider, settingsData]);
+  }, [selectedAiProvider, selectedAiModel, settingsData]);
 
   const currentAiProviderName = PROVIDER_OPTIONS.find((p) => p.id === selectedAiProvider)?.name || selectedAiProvider;
   const currentAiModelName = useMemo(() => {
@@ -1090,6 +1118,16 @@ What feature, solution, or refactoring would you like to design today? You can s
 
     setIsSubmitting(true);
     try {
+      const agentCli: AgentCliId | null =
+        selectedAiProvider &&
+        selectedAiProvider !== 'auto' &&
+        selectedAiProvider !== 'ollama' &&
+        selectedAiProvider !== 'heuristic'
+          ? (selectedAiProvider as AgentCliId)
+          : null;
+      const agentModel = selectedAiModel && selectedAiModel !== 'default' ? selectedAiModel.trim() : null;
+      const agentEffort = selectedEffort || null;
+
       if (isEditMode && editingRequirement) {
         const updated = await updateRequirement(editingRequirement.id, {
           title: trimmedTitle,
@@ -1103,6 +1141,9 @@ What feature, solution, or refactoring would you like to design today? You can s
           affected_projects: selectedProjects,
           acceptance_criteria: filteredCriteria,
           attachments,
+          agent_cli: agentCli,
+          agent_model: agentModel,
+          agent_effort: agentEffort,
         });
 
         queryClient.invalidateQueries({ queryKey: ['requirement', editingRequirement.id] });
@@ -1138,6 +1179,9 @@ What feature, solution, or refactoring would you like to design today? You can s
         affected_projects: selectedProjects,
         acceptance_criteria: filteredCriteria,
         attachments,
+        agent_cli: agentCli,
+        agent_model: agentModel,
+        agent_effort: agentEffort,
       });
 
       queryClient.invalidateQueries({ queryKey: ['requirements'] });
@@ -1439,6 +1483,71 @@ What feature, solution, or refactoring would you like to design today? You can s
                     { value: 'auto_merge', label: 'Auto-merge (no review)', icon: <span>🚀</span> },
                   ]}
                 />
+              </div>
+            </div>
+
+            {/* AI Execution Engine & Model Settings */}
+            <div className="p-3 rounded-xl border border-purple-200/80 dark:border-purple-900/50 bg-purple-50/40 dark:bg-purple-950/20 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <label className="text-[11px] font-bold uppercase tracking-wider text-purple-900 dark:text-purple-300 flex items-center gap-1.5">
+                  <Cpu className="w-3.5 h-3.5 text-purple-600 dark:text-purple-400" />
+                  <span>Execution Engine &amp; AI Model</span>
+                </label>
+                <span className="text-[10px] text-slate-500 dark:text-slate-400 font-medium">
+                  CLI engine for fan-out and task progress
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                {/* Engine Select */}
+                <div className="space-y-1">
+                  <label className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    Engine CLI
+                  </label>
+                  <RadixSelect<string>
+                    value={selectedAiProvider}
+                    onChange={handleAiProviderChange}
+                    options={[
+                      { value: 'auto', label: 'Default CLI (Auto)', icon: <span>⚡</span>, badge: <span className="text-[9px] px-1 py-0.2 rounded bg-purple-100 dark:bg-purple-900/60 text-purple-700 dark:text-purple-300">Settings</span> },
+                      { value: 'claude-cli', label: 'Claude Code', icon: <span>🟣</span> },
+                      { value: 'agy-cli', label: 'Antigravity (AGY)', icon: <span>✨</span>, badge: <span className="text-[9px] px-1 py-0.2 rounded bg-blue-100 dark:blue-900/60 text-blue-700 dark:text-blue-300">Fast</span> },
+                      { value: 'codex-cli', label: 'OpenAI Codex', icon: <span>🟢</span> },
+                    ]}
+                  />
+                </div>
+
+                {/* Model Preset Select */}
+                <div className="space-y-1">
+                  <label className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    Model
+                  </label>
+                  <RadixSelect<string>
+                    value={selectedAiModel}
+                    onChange={setSelectedAiModel}
+                    options={availableAiModels.map((m) => ({
+                      value: m.id,
+                      label: m.name,
+                      badge: m.isConfigured ? (
+                        <span className="text-[9px] px-1 py-0.2 rounded bg-emerald-100 dark:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300">Active</span>
+                      ) : undefined,
+                    }))}
+                  />
+                </div>
+
+                {/* Effort Select */}
+                <div className="space-y-1">
+                  <label className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    Reasoning Effort
+                  </label>
+                  <RadixSelect<ReasoningEffort>
+                    value={selectedEffort}
+                    onChange={setSelectedEffort}
+                    options={EFFORT_OPTIONS.map((eff) => ({
+                      value: eff.id,
+                      label: eff.name,
+                    }))}
+                  />
+                </div>
               </div>
             </div>
 

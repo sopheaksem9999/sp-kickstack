@@ -126,6 +126,9 @@ describe('Shared Schemas Validation', () => {
       attachments: [{ name: 'spec.pdf', size: 1024, type: 'application/pdf', data_url: 'data:...' }],
       api_hints: 'GET /reports',
       notes: 'Architectural note',
+      agent_cli: 'agy-cli',
+      agent_model: 'gemini-3.8-flash',
+      agent_effort: 'high',
     };
 
     const parsed = UpdateRequirementInputSchema.safeParse(updatePayload);
@@ -135,6 +138,27 @@ describe('Shared Schemas Validation', () => {
       expect(parsed.data.acceptance_criteria).toEqual(['Filter by date', 'Export CSV']);
       expect(parsed.data.target_branch).toBe('release/2.0');
       expect(parsed.data.attachments).toHaveLength(1);
+      expect(parsed.data.agent_cli).toBe('agy-cli');
+      expect(parsed.data.agent_model).toBe('gemini-3.8-flash');
+      expect(parsed.data.agent_effort).toBe('high');
+    }
+  });
+
+  it('validates agent_cli, agent_model, and agent_effort in CreateRequirementInputSchema', () => {
+    const payload = {
+      title: 'Realtime Tracker',
+      goal: 'Track live driver locations',
+      affected_projects: ['backend', 'mobile'],
+      agent_cli: 'claude-cli',
+      agent_model: 'sonnet',
+      agent_effort: 'max',
+    };
+    const parsed = CreateRequirementInputSchema.safeParse(payload);
+    expect(parsed.success).toBe(true);
+    if (parsed.success) {
+      expect(parsed.data.agent_cli).toBe('claude-cli');
+      expect(parsed.data.agent_model).toBe('sonnet');
+      expect(parsed.data.agent_effort).toBe('max');
     }
   });
 

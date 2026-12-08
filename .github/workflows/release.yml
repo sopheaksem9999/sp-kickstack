@@ -2,26 +2,19 @@ name: Release Desktop App
 
 on:
   push:
-    branches:
-      - main
-    paths:
-      - 'package.json'
-      - '.github/workflows/release.yml'
-      - 'packages/desktop/**'
-      - 'scripts/bundle-desktop-server.mjs'
     tags:
       - 'v*'
   workflow_dispatch:
     inputs:
       tag_name:
-        description: 'Tag name (leave blank to auto-detect from package.json)'
+        description: 'Tag name (leave blank to use the version in package.json)'
         required: false
         default: ''
-      force:
-        description: 'Force build even if tag already exists on remote'
-        required: false
-        type: boolean
-        default: true
+
+# Prevent concurrent runs from uploading to the same release.
+concurrency:
+  group: desktop-release
+  cancel-in-progress: false
 
 permissions:
   contents: write
@@ -33,61 +26,72 @@ jobs:
     outputs:
       should_release: ${{ steps.check_tag.outputs.should_release }}
       tag_name: ${{ steps.check_tag.outputs.tag_name }}
-      version: ${{ steps.check_tag.outputs.version }}
+      commit_sha: ${{ steps.check_tag.outputs.commit_sha }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
-          token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Check version and tag
         id: check_tag
+        env:
+          REQUESTED_TAG: ${{ inputs.tag_name }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           VERSION=$(node -p "require('./package.json').version")
-          
-          if [ -n "${{ inputs.tag_name }}" ]; then
-            TAG="${{ inputs.tag_name }}"
-          elif [ "${{ github.ref_type }}" = "tag" ]; then
-            TAG="${{ github.ref_name }}"
-          else
-            TAG="v${VERSION}"
+          DESKTOP_VERSION=$(node -p "require('./packages/desktop/src-tauri/tauri.conf.json').version")
+          TAG="${REQUESTED_TAG:-v${VERSION}}"
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            TAG="$GITHUB_REF_NAME"
           fi
-          
-          echo "version=${VERSION}" >> $GITHUB_OUTPUT
-          echo "tag_name=${TAG}" >> $GITHUB_OUTPUT
-          
-          # Check if tag exists on remote
-          REMOTE_TAG_SHA=$(git ls-remote --tags origin "refs/tags/${TAG}" | head -n 1 | awk '{print $1}')
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ || "$VERSION" != "$DESKTOP_VERSION" || "$TAG" != "v${VERSION}" ]]; then
+            echo "::error::Set matching package.json and Tauri versions and use the corresponding vX.Y.Z tag."
+            exit 1
+          fi
+
           HEAD_SHA=$(git rev-parse HEAD)
-          IS_MANUAL="${{ github.event_name == 'workflow_dispatch' }}"
-          FORCE="${{ inputs.force }}"
-          
-          if [ -n "$REMOTE_TAG_SHA" ] && [ "$REMOTE_TAG_SHA" != "$HEAD_SHA" ]; then
-            echo "Tag ${TAG} exists on remote at ${REMOTE_TAG_SHA}, but HEAD is at ${HEAD_SHA}. Re-pointing tag..."
-            echo "should_release=true" >> $GITHUB_OUTPUT
-            git config user.name "github-actions[bot]"
-            git config user.email "github-actions[bot]@users.noreply.github.com"
-            git tag -fa "${TAG}" -m "Release ${TAG}"
-            git push origin "${TAG}" --force
-          elif [ -z "$REMOTE_TAG_SHA" ]; then
-            echo "Tag ${TAG} does not exist yet. Creating and pushing tag ${TAG}..."
-            echo "should_release=true" >> $GITHUB_OUTPUT
-            git config user.name "github-actions[bot]"
-            git config user.email "github-actions[bot]@users.noreply.github.com"
-            git tag -a "${TAG}" -m "Release ${TAG}"
-            git push origin "${TAG}"
-          elif [ "$FORCE" = "true" ] || [ "$IS_MANUAL" = "true" ]; then
-            echo "Manual or forced release requested for ${TAG}. Re-pointing tag..."
-            echo "should_release=true" >> $GITHUB_OUTPUT
-            git config user.name "github-actions[bot]"
-            git config user.email "github-actions[bot]@users.noreply.github.com"
-            git tag -fa "${TAG}" -m "Release ${TAG}"
-            git push origin "${TAG}" --force
-          else
-            echo "Tag ${TAG} already exists at current commit ${HEAD_SHA}. Skipping duplicate release build."
-            echo "should_release=false" >> $GITHUB_OUTPUT
+          printf 'tag_name=%s\ncommit_sha=%s\n' "$TAG" "$HEAD_SHA" >> "$GITHUB_OUTPUT"
+
+          # A published release is never rebuilt, even on a manual rerun.
+          RELEASE_JSON=$(mktemp)
+          HTTP_STATUS=$(curl --silent --show-error --output "$RELEASE_JSON" --write-out '%{http_code}' \
+            --header "Authorization: Bearer $GH_TOKEN" \
+            --header 'Accept: application/vnd.github+json' \
+            "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}")
+          case "$HTTP_STATUS" in
+            200)
+              IS_DRAFT=$(node -e 'const release = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")); if (typeof release.draft !== "boolean") process.exit(1); console.log(release.draft)' "$RELEASE_JSON")
+              if [[ "$IS_DRAFT" == false ]]; then
+                echo "Release $TAG is already published. Skipping."
+                echo 'should_release=false' >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
+              ;;
+            404) ;;
+            *)
+              echo "::error::Unable to verify release $TAG (HTTP $HTTP_STATUS)."
+              exit 1
+              ;;
+          esac
+
+          # Prefer the peeled commit for annotated tags, not the tag object ID.
+          TAG_REFS=$(git ls-remote --tags origin "refs/tags/$TAG" "refs/tags/$TAG^{}")
+          TAG_COMMIT=$(awk -v ref="refs/tags/$TAG" '$2 == ref { raw = $1 } $2 == ref "^{}" { peeled = $1 } END { print (peeled ? peeled : raw) }' <<< "$TAG_REFS")
+          if [[ -n "$TAG_COMMIT" && "$TAG_COMMIT" != "$HEAD_SHA" ]]; then
+            echo "::error::Tag $TAG already points to a different commit. Use a new version."
+            exit 1
+          elif [[ -z "$TAG_COMMIT" ]]; then
+            if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+              echo "::error::The release tag disappeared after the workflow started."
+              exit 1
+            fi
+            git config user.name 'github-actions[bot]'
+            git config user.email 'github-actions[bot]@users.noreply.github.com'
+            git tag -a "$TAG" -m "Release $TAG" "$HEAD_SHA"
+            git push origin "refs/tags/$TAG"
           fi
+          echo 'should_release=true' >> "$GITHUB_OUTPUT"
 
   release:
     name: Build & Upload Desktop Bundles (macOS)
@@ -100,6 +104,9 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.commit_sha }}
+          persist-credentials: false
 
       - name: Install pnpm
         uses: pnpm/action-setup@v4
